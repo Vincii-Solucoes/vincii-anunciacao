@@ -111,6 +111,13 @@ export const store = {
       save('history', this.history);
     }
   },
+  // Marca as chamadas como vistas (zera o contador de perdidas, inclusive após reabrir o app).
+  markHistorySeen() {
+    const unseen = this.history.filter((h) => !h.seen);
+    if (!unseen.length) return;
+    unseen.forEach((h) => (h.seen = true));
+    save('history', this.history);
+  },
   clearHistory() {
     this.history = [];
     save('history', this.history);

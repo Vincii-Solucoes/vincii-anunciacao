@@ -28,9 +28,15 @@ const RESULT = {
   transferred: 'Transferida',
   dnd: 'Não perturbe',
 };
+// Filtros do histórico. "Recusadas" = recebidas que você recusou ou que o Não perturbe recusou.
+const HISTORY_FILTERS = {
+  all: { label: 'Todas', match: () => true, empty: '' },
+  missed: { label: 'Perdidas', match: (h) => h.result === 'missed', empty: 'Nenhuma chamada perdida.' },
+  rejected: { label: 'Recusadas', match: (h) => ['rejected', 'dnd'].includes(h.result), empty: 'Nenhuma chamada recusada.' },
+};
 const FWD = { off: 'Desativado', always: 'Sempre', busy: 'Se ocupado', noanswer: 'Se não atender' };
 
-const ui = { tab: 'dialer', selectedLine: null, panel: {}, transfer: {}, themePreview: null };
+const ui = { tab: 'dialer', histFilter: 'all', selectedLine: null, panel: {}, transfer: {}, themePreview: null };
 let phone;
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -342,40 +348,48 @@ function renderHistory() {
   badge.hidden = !missed;
   badge.textContent = missed;
   if (ui.tab !== 'history') return;
-  const list = store.history;
-  if (!list.length) {
+  const all = store.history;
+  if (!all.length) {
     $('#history-list').innerHTML = `<div class="empty small"><p class="muted">Nenhuma chamada registrada ainda.</p></div>`;
     return;
   }
+  const filter = HISTORY_FILTERS[ui.histFilter];
+  const list = all.filter(filter.match);
   $('#history-list').innerHTML = `
-    <div class="history-head"><span class="muted">${list.length} registro${list.length > 1 ? 's' : ''}</span>
-      <button class="link-btn" id="clear-history">Limpar</button></div>
-    ${list
-      .map((h) => {
-        const d = new Date(h.at);
-        const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-        const when = new Date().toDateString() === d.toDateString() ? hm : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm}`;
-        const bad = ['missed', 'failed'].includes(h.result);
-        return `
-        <button class="h-item" data-redial="${esc(h.number)}" data-line="${esc(h.accountId)}" title="Ligar de volta">
-            <span class="h-dir ${bad ? 'bad' : ''}">${h.direction === 'in' ? I.inbound : I.outbound}</span>
-            <span class="h-main">
-              <span class="h-name">${esc(h.name || fmtNumber(h.number))}</span>
-              <span class="h-sub"><i class="swatch" style="--line:${esc(colorOf(h.accountId))}"></i>${esc(h.lineName)} · ${RESULT[h.result] || h.result}${
+    <div class="hist-filters" role="group" aria-label="Filtrar histórico">${Object.entries(HISTORY_FILTERS)
+      .map(([k, f]) => `<button data-hist="${k}" aria-pressed="${k === ui.histFilter}">${f.label} <span>${all.filter(f.match).length}</span></button>`)
+      .join('')}</div>
+    <div class="history-head"><span class="muted">${list.length} registro${list.length === 1 ? '' : 's'}</span>
+      <button class="link-btn" id="clear-history">Limpar tudo</button></div>
+    ${list.length ? list.map(historyItem).join('') : `<div class="empty small"><p class="muted">${filter.empty}</p></div>`}`;
+}
+
+function historyItem(h) {
+  const d = new Date(h.at);
+  const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const when = new Date().toDateString() === d.toDateString() ? hm : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm}`;
+  const tone = ['missed', 'failed'].includes(h.result) ? 'bad' : ['rejected', 'dnd'].includes(h.result) ? 'warn' : '';
+  // "Não perturbe" já é o próprio resultado: não repete como motivo.
+  const cause = h.result === 'dnd' ? '' : h.cause;
+  const label = h.result === 'dnd' ? 'Recusada (Não perturbe)' : RESULT[h.result] || h.result;
+  return `
+    <button class="h-item" data-redial="${esc(h.number)}" data-line="${esc(h.accountId)}" title="${esc(`${label}${cause ? ` — ${cause}` : ''}. Clique para ligar de volta`)}">
+      <span class="h-dir ${tone}">${h.direction === 'in' ? I.inbound : I.outbound}</span>
+      <span class="h-main">
+        <span class="h-name">${esc(h.name || fmtNumber(h.number) || 'Desconhecido')}</span>
+        <span class="h-sub"><b class="h-result ${tone}">${esc(label)}</b><i class="swatch" style="--line:${esc(colorOf(h.accountId))}"></i>${esc(h.lineName)}${
           h.duration ? ` · ${fmtDur(h.duration)}` : ''
-        }${h.cause ? ` · ${esc(h.cause)}` : ''}</span>
-            </span>
-            <span class="h-when">${when}</span>
-        </button>`;
-      })
-      .join('')}`;
+        }${cause ? ` · ${esc(cause)}` : ''}</span>
+      </span>
+      <span class="h-when">${when}</span>
+    </button>`;
 }
 
 function renderTabs() {
   document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === ui.tab));
   $('#tab-dialer').hidden = ui.tab !== 'dialer';
   $('#tab-history').hidden = ui.tab !== 'history';
-  if (ui.tab === 'history') store.history.forEach((h) => (h.seen = true));
+  if (ui.tab === 'history') store.markHistorySeen();
 }
 
 function renderAll() {
@@ -966,6 +980,11 @@ function bindEvents() {
     if (t.dataset.dial) {
       dtmfTone(t.dataset.dial);
       dialInput.value += t.dataset.dial;
+      return;
+    }
+    if (t.dataset.hist) {
+      ui.histFilter = t.dataset.hist;
+      renderHistory();
       return;
     }
     if (t.dataset.edit) return accountModal(t.dataset.edit);
